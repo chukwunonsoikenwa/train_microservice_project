@@ -2,9 +2,9 @@
 
 A train booking platform made of **50 microservices**, deployed to **Amazon EKS (Auto Mode)** with **one Helm chart**, shipped by a **GitHub Actions** pipeline that builds, scans, deploys and smoke-tests every release.
 
-**Live:** https://railshack.nonsoikenwa.live · **Grafana:** https://grafana.railshack.nonsoikenwa.live
+**Live:** https://railshack.nonsoikenwa.live 
 
-> Built on **RailShack · 50 Microservices Project by [DevOps Shack](https://devopsshack.com)** (Aditya Jaiswal), licensed under Apache 2.0. See [Credits & license](#-credits--license).
+Licensed under Apache 2.0. See [Credits & license](#-credits--license).
 
 ---
 
@@ -125,7 +125,7 @@ sequenceDiagram
 ```
 
 Every response carries an `X-Trace` header listing each service the request touched, e.g.
-`frontend,api-gateway,rate-limiter,search,routes,trains,schedules,stations,seat-map,fares`.
+`frontend,api-gateway,rate-limiter, search, routes, trains, schedules, stations,seat-map, fares`.
 
 More diagrams drawn from the real calls in the code: [`docs/architecture/`](docs/architecture) (`overview.png`, `call-map.png`, `call-map-booking.png`, `edges.json`).
 
@@ -176,7 +176,7 @@ Shared runtime code lives in [`libs/`](libs) (`gokit`, `nodekit`, `pykit`, `java
 | Area | Tool | Used for |
 |---|---|---|
 | **Cloud** | AWS (ap-south-1) | Hosting everything |
-| **Kubernetes** | Amazon EKS **Auto Mode** | Managed cluster; Auto Mode provides Karpenter (nodes), the load balancer controller and the EBS CSI driver built in |
+| **Kubernetes** | Amazon EKS **Auto Mode** | Managed cluster; Auto Mode provides Karpenter (nodes), the load balancer controller and the EBS CSI driver built-in |
 | **Cluster creation** | `eksctl` | Creates the cluster and VPC from [`cluster/eks-auto-mode.yaml`](cluster/eks-auto-mode.yaml) |
 | **Packaging** | **Helm** | One chart ([`helm/railshack`](helm/railshack)) deploys all 50 services, PostgreSQL and Redis |
 | **Ingress** | AWS **Application Load Balancer** | Public entry point, created from a Kubernetes Ingress |
@@ -458,12 +458,8 @@ Rough figures in ap-south-1; check the AWS pricing pages for current rates.
 
 ---
 
-## 📜 Credits & license
+license
 
-This project is built on **RailShack · 50 Microservices Project by DevOps Shack**.
-
-- Original author: **DevOps Shack (Aditya Jaiswal)**: https://devopsshack.com · https://www.youtube.com/@devopsshack
-- Original source: https://github.com/jaiswaladi246/50-MicroServices-Project-By-DevOpsShack
 
 Licensed under the **Apache License 2.0** (see [`LICENSE`](LICENSE)). The [`NOTICE`](NOTICE) file and the copyright headers in the source files must be kept in any copy or derivative work.
 
