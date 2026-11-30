@@ -376,7 +376,23 @@ jobs:
       # 6 ─────────────────────────────────────────────────────────────────────
       - name: "6 · Smoke test through the real ALB"
         id: smoke
-        run: bash scripts/ci/smoke-remote.sh "$NAMESPACE"
+        run: |
+          # Right after a rollout, new pods (and the JVM services) can fail their first few requests.
+          # Give the release three tries, 45 s apart, before calling it broken.
+          for attempt in 1 2 3; do
+            echo "── smoke test, attempt $attempt/3 ──"
+            if bash scripts/ci/smoke-remote.sh "$NAMESPACE"; then exit 0; fi
+            [ "$attempt" -lt 3 ] && { echo "::warning::Smoke test attempt $attempt failed; retrying in 45 s."; sleep 45; }
+          done
+          echo "::group::Why it failed: pods and recent logs"
+          kubectl get pods -n "$NAMESPACE" -o wide | grep -v " Running " || true
+          for svc in api-gateway rate-limiter auth search booking postgres; do
+            echo "── $svc ──"
+            kubectl logs -n "$NAMESPACE" "deploy/$svc" --tail 20 2>/dev/null \
+              || kubectl logs -n "$NAMESPACE" "statefulset/$svc" --tail 20 2>/dev/null || true
+          done
+          echo "::endgroup::"
+          exit 1
 
       - name: Roll back if the smoke test failed
         if: failure() && steps.smoke.outcome == 'failure'
