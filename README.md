@@ -22,7 +22,7 @@ Licensed under Apache 2.0. See [Credits & license](#-credits--license).
 - [Daily teardown and setup (saving money)](#-daily-teardown-and-setup-saving-money)
 - [Costs](#-costs)
 - [Troubleshooting](#-troubleshooting)
-- [Credits & license](#-credits--license)
+- [license](#-credits--license)
 
 ---
 
