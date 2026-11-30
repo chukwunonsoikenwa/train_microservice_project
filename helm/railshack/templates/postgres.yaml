@@ -39,7 +39,7 @@ spec:
   template:
     metadata:
       labels:
-        {{- include "railshack.labels" (dict "name" "postgres" "lang" "infra" "root" $) | nindent 8 }}
+        {{- include "railshack.selector" (dict "name" "postgres" "root" $) | nindent 8 }}
     spec:
       automountServiceAccountToken: false
       terminationGracePeriodSeconds: 30

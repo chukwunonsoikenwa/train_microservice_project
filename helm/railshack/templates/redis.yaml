@@ -16,7 +16,7 @@ spec:
   template:
     metadata:
       labels:
-        {{- include "railshack.labels" (dict "name" "redis" "lang" "infra" "root" $) | nindent 8 }}
+        {{- include "railshack.selector" (dict "name" "redis" "root" $) | nindent 8 }}
     spec:
       automountServiceAccountToken: false
       securityContext: { runAsNonRoot: true, runAsUser: 999, runAsGroup: 999, fsGroup: 999, seccompProfile: { type: RuntimeDefault } }
