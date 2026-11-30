@@ -4,7 +4,8 @@
 #   build    one job per changed service: docker build → Trivy (CRITICAL = stop) → push amd64 + arm64
 #   retag    gives the unchanged images the same tag, so one tag = one complete release of all 50
 #   deploy   1 pick the tag · 2 AWS login (OIDC) · 3 kubeconfig · 4 monitoring + pull secret
-#            5 helm upgrade (rolls back on failure) · 6 smoke test through the real ALB
+#            5 helm upgrade (rolls back on failure) · 5b point Route 53 at the ALB
+#            6 smoke test through the real ALB
 #
 # Rules
 #   - Trivy finds a CRITICAL vulnerability  → the pipeline stops, nothing is deployed.
@@ -47,6 +48,7 @@ env:
   NAMESPACE: railshack
   RELEASE: railshack
   APP_DOMAIN: railshack.nonsoikenwa.live
+  HOSTED_ZONE_ID: Z00320673OEV517R2181Q   # Route 53 zone for nonsoikenwa.live
   REPLICAS: "2"
   BUILD_LIMIT_SECONDS: "900"     # 15 minutes
   REGISTRY: ghcr.io
@@ -64,7 +66,7 @@ jobs:
       changed: ${{ steps.plan.outputs.changed }}
       unchanged: ${{ steps.plan.outputs.unchanged }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
@@ -102,12 +104,12 @@ jobs:
       IMAGE: ghcr.io/${{ needs.plan.outputs.owner }}/railshack-${{ matrix.service }}
       TAG: ${{ needs.plan.outputs.tag }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
+      - uses: actions/checkout@v5
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
 
       - name: Build the image (amd64, for scanning)
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: services/${{ matrix.service }}/Dockerfile
@@ -135,20 +137,20 @@ jobs:
 
       - name: Mark the pipeline as cut by Trivy
         if: failure() && steps.trivy.outcome == 'failure'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: trivy-critical-${{ matrix.service }}
           path: trivy-${{ matrix.service }}.txt
 
       - name: Log in to GHCR
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Push the image (amd64 + arm64)
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: services/${{ matrix.service }}/Dockerfile
@@ -174,8 +176,8 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -212,11 +214,11 @@ jobs:
       OWNER: ${{ needs.plan.outputs.owner }}
       ACM_CERT_ARN: ${{ vars.ACM_CERT_ARN }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       # 1 ─────────────────────────────────────────────────────────────────────
       - name: Look for Trivy findings
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         continue-on-error: true
         with:
           pattern: trivy-critical-*
@@ -266,7 +268,7 @@ jobs:
 
       # 2 ─────────────────────────────────────────────────────────────────────
       - name: "2 · Log in to AWS (OIDC, no stored keys)"
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
@@ -279,7 +281,7 @@ jobs:
           kubectl version
           kubectl get nodes || true      # Auto Mode may show no nodes until pods are scheduled
 
-      - uses: azure/setup-helm@v4
+      - uses: azure/setup-helm@v5
 
       - name: Resolve the last stable tag (revert only)
         id: stable
@@ -340,6 +342,36 @@ jobs:
           helm upgrade --install "$RELEASE" helm/railshack -n "$NAMESPACE" --create-namespace \
             "${args[@]}" --atomic --wait --timeout 15m --history-max 10
           helm history "$RELEASE" -n "$NAMESPACE" --max 5
+
+      - name: "5b · Point DNS at the load balancer"
+        if: env.APP_DOMAIN != '' && env.HOSTED_ZONE_ID != ''
+        run: |
+          # The ALB address changes whenever the cluster is rebuilt, so keep Route 53 in step with it.
+          ALB=""
+          for i in $(seq 1 30); do
+            ALB=$(kubectl get ingress railshack -n "$NAMESPACE" -o jsonpath='{.status.loadBalancer.ingress[0].hostname}')
+            [ -n "$ALB" ] && break
+            echo "waiting for the load balancer address ($i/30)..."; sleep 10
+          done
+          [ -n "$ALB" ] || { echo "::error::The Ingress never got a load balancer address."; exit 1; }
+
+          ALB_ZONE=""
+          for i in $(seq 1 30); do
+            ALB_ZONE=$(aws elbv2 describe-load-balancers --region "$AWS_REGION" \
+              --query "LoadBalancers[?DNSName=='$ALB'].CanonicalHostedZoneId" --output text)
+            [ -n "$ALB_ZONE" ] && [ "$ALB_ZONE" != "None" ] && break
+            echo "waiting for AWS to list the load balancer ($i/30)..."; sleep 10
+          done
+          [ -n "$ALB_ZONE" ] && [ "$ALB_ZONE" != "None" ] || { echo "::error::Could not find $ALB in AWS."; exit 1; }
+
+          jq -n --arg alb "$ALB" --arg zone "$ALB_ZONE" --arg app "$APP_DOMAIN" '{Changes: [
+            $app, ("grafana." + $app) | {Action: "UPSERT", ResourceRecordSet: {Name: ., Type: "A",
+              AliasTarget: {HostedZoneId: $zone, DNSName: $alb, EvaluateTargetHealth: false}}}]}' > dns.json
+
+          CHANGE=$(aws route53 change-resource-record-sets --hosted-zone-id "$HOSTED_ZONE_ID" \
+            --change-batch file://dns.json --query ChangeInfo.Id --output text)
+          aws route53 wait resource-record-sets-changed --id "$CHANGE"
+          echo "🌍 $APP_DOMAIN and grafana.$APP_DOMAIN → $ALB"
 
       # 6 ─────────────────────────────────────────────────────────────────────
       - name: "6 · Smoke test through the real ALB"
