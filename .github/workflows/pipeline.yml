@@ -57,8 +57,7 @@ jobs:
   # ---------------------------------------------------------------------------
   plan:
     name: Plan
-    # runs-on: ubuntu-latest  
-    runs-on: codebuild-railshack-baseline-${{ github.run_id }}-${{ github.run_attempt }}
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       started: ${{ steps.meta.outputs.started }}
@@ -91,7 +90,7 @@ jobs:
     name: Build · ${{ matrix.service }}
     needs: plan
     if: inputs.image_tag == '' && needs.plan.outputs.changed != '[]'
-    runs-on: ubuntu-latest
+    runs-on: codebuild-railshack-runner-${{ github.run_id }}-${{ github.run_attempt }}
     timeout-minutes: 15
     permissions:
       contents: read
