@@ -19,6 +19,7 @@ ENV NODE_ENV=production NODE_PATH=/app/lib
 COPY NOTICE ./NOTICE
 COPY libs/nodekit ./lib
 COPY services/admin/ ./
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /opt/yarn-* /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/yarn /usr/local/bin/yarnpkg /usr/local/bin/corepack
 USER node
 EXPOSE 8080
 CMD ["node", "index.js"]
