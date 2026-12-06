@@ -90,7 +90,7 @@ jobs:
     name: Build · ${{ matrix.service }}
     needs: plan
     if: inputs.image_tag == '' && needs.plan.outputs.changed != '[]'
-    runs-on: ubuntu-latest
+    runs-on: codebuild-railshack-runner-${{ github.run_id }}-${{ github.run_attempt }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -105,11 +105,11 @@ jobs:
       TAG: ${{ needs.plan.outputs.tag }}
     steps:
       - uses: actions/checkout@v5
-      - uses: docker/setup-qemu-action@v4
-      - uses: docker/setup-buildx-action@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
 
       - name: Build the image (amd64, for scanning)
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@v6
         with:
           context: .
           file: services/${{ matrix.service }}/Dockerfile
@@ -137,20 +137,20 @@ jobs:
 
       - name: Mark the pipeline as cut by Trivy
         if: failure() && steps.trivy.outcome == 'failure'
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v4
         with:
           name: trivy-critical-${{ matrix.service }}
           path: trivy-${{ matrix.service }}.txt
 
       - name: Log in to GHCR
-        uses: docker/login-action@v4
+        uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Push the image (amd64 + arm64)
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@v6
         with:
           context: .
           file: services/${{ matrix.service }}/Dockerfile
@@ -176,8 +176,8 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: docker/setup-buildx-action@v4
-      - uses: docker/login-action@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -218,7 +218,7 @@ jobs:
 
       # 1 ─────────────────────────────────────────────────────────────────────
       - name: Look for Trivy findings
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v4
         continue-on-error: true
         with:
           pattern: trivy-critical-*
@@ -268,7 +268,7 @@ jobs:
 
       # 2 ─────────────────────────────────────────────────────────────────────
       - name: "2 · Log in to AWS (OIDC, no stored keys)"
-        uses: aws-actions/configure-aws-credentials@v6
+        uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
@@ -281,7 +281,7 @@ jobs:
           kubectl version
           kubectl get nodes || true      # Auto Mode may show no nodes until pods are scheduled
 
-      - uses: azure/setup-helm@v5
+      - uses: azure/setup-helm@v4
 
       - name: Resolve the last stable tag (revert only)
         id: stable
@@ -376,23 +376,7 @@ jobs:
       # 6 ─────────────────────────────────────────────────────────────────────
       - name: "6 · Smoke test through the real ALB"
         id: smoke
-        run: |
-          # Right after a rollout, new pods (and the JVM services) can fail their first few requests.
-          # Give the release three tries, 45 s apart, before calling it broken.
-          for attempt in 1 2 3; do
-            echo "── smoke test, attempt $attempt/3 ──"
-            if bash scripts/ci/smoke-remote.sh "$NAMESPACE"; then exit 0; fi
-            [ "$attempt" -lt 3 ] && { echo "::warning::Smoke test attempt $attempt failed; retrying in 45 s."; sleep 45; }
-          done
-          echo "::group::Why it failed: pods and recent logs"
-          kubectl get pods -n "$NAMESPACE" -o wide | grep -v " Running " || true
-          for svc in api-gateway rate-limiter auth search booking postgres; do
-            echo "── $svc ──"
-            kubectl logs -n "$NAMESPACE" "deploy/$svc" --tail 20 2>/dev/null \
-              || kubectl logs -n "$NAMESPACE" "statefulset/$svc" --tail 20 2>/dev/null || true
-          done
-          echo "::endgroup::"
-          exit 1
+        run: bash scripts/ci/smoke-remote.sh "$NAMESPACE"
 
       - name: Roll back if the smoke test failed
         if: failure() && steps.smoke.outcome == 'failure'
