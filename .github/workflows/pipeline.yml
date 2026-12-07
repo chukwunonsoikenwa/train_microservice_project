@@ -67,8 +67,8 @@ jobs:
       started: ${{ steps.meta.outputs.started }}
       tag: ${{ steps.meta.outputs.tag }}
       owner: ${{ steps.meta.outputs.owner }}
-      changed: ${{ steps.plan.outputs.changed }}
-      unchanged: ${{ steps.plan.outputs.unchanged }}
+      changed: ${{ steps.subset.outputs.changed || steps.plan.outputs.changed }}
+      unchanged: ${{ steps.subset.outputs.unchanged || steps.plan.outputs.unchanged }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -89,6 +89,23 @@ jobs:
           BUILD_ALL: ${{ inputs.build_all && 'true' || 'false' }}
         run: python3 scripts/ci/plan.py
 
+      - name: Use only the requested services
+        id: subset
+        if: inputs.services != ''
+        env:
+          SERVICES: ${{ inputs.services }}
+        run: |
+          python3 - <<'EOF'
+          import json, os, sys
+          svc = [x.strip() for x in os.environ["SERVICES"].split(",") if x.strip()]
+          missing = [x for x in svc if not os.path.isfile(f"services/{x}/Dockerfile")]
+          if missing: sys.exit(f"unknown services: {missing}")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write("changed=" + json.dumps(svc) + "\n")
+              f.write("unchanged=[]\n")
+          print("building only:", svc)
+          EOF
+
   # ---------------------------------------------------------------------------
   build:
     name: Build · ${{ matrix.service }}
@@ -101,7 +118,7 @@ jobs:
       packages: write
     strategy:
       fail-fast: true              # one CRITICAL finding stops the other builds
-      max-parallel: 20
+      max-parallel: 14
       matrix:
         service: ${{ fromJSON(needs.plan.outputs.changed) }}
     env:
