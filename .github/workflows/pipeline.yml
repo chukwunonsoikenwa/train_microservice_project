@@ -34,6 +34,10 @@ on:
         description: "Rebuild all 50 images, not just the changed ones"
         type: boolean
         default: false
+      services:
+        description: "Comma-separated services to build (empty = normal behaviour)"
+        type: string
+        default: ""
 
 concurrency:
   group: railshack-pipeline
