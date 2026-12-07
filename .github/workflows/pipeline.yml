@@ -108,37 +108,40 @@ jobs:
 
   # ---------------------------------------------------------------------------
   build:
-    name: Build · ${{ matrix.service }}
+    name: Build · ${{ matrix.service }} · ${{ matrix.arch }}
     needs: plan
     if: inputs.image_tag == '' && needs.plan.outputs.changed != '[]'
-    runs-on: codebuild-railshack-runner-${{ github.run_id }}-${{ github.run_attempt }}
+    # Candidate A: each architecture builds natively. arm64 jobs get Graviton via the image override; no QEMU.
+    runs-on:
+      - codebuild-railshack-runner-${{ github.run_id }}-${{ github.run_attempt }}
+      - ${{ matrix.arch == 'arm64' && 'image:arm-3.0' || 'instance-size:medium' }}
     timeout-minutes: 15
     permissions:
       contents: read
       packages: write
     strategy:
       fail-fast: true              # one CRITICAL finding stops the other builds
-      max-parallel: 14
+      max-parallel: 14             # account limit: 15 CodeBuild builds in queue
       matrix:
         service: ${{ fromJSON(needs.plan.outputs.changed) }}
+        arch: [amd64, arm64]
     env:
       IMAGE: ghcr.io/${{ needs.plan.outputs.owner }}/railshack-${{ matrix.service }}
-      TAG: ${{ needs.plan.outputs.tag }}
+      CAND: cand-a-${{ github.run_id }}
     steps:
       - uses: actions/checkout@v5
-      - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
 
-      - name: Build the image (amd64, for scanning)
+      - name: Build the image (native ${{ matrix.arch }}, for scanning)
         uses: docker/build-push-action@v6
         with:
           context: .
           file: services/${{ matrix.service }}/Dockerfile
-          platforms: linux/amd64
+          platforms: linux/${{ matrix.arch }}
           load: true
           tags: ${{ env.IMAGE }}:scan
-          cache-from: type=gha,scope=${{ matrix.service }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+          cache-from: type=gha,scope=${{ matrix.service }}-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}-${{ matrix.arch }}
 
       - name: Trivy scan (fail on CRITICAL)
         id: trivy
@@ -148,20 +151,20 @@ jobs:
           image-ref: ${{ env.IMAGE }}:scan
           severity: CRITICAL
           exit-code: "1"
-          ignore-unfixed: false      # true = only fail on CRITICALs that already have a fix
+          ignore-unfixed: false
           format: table
-          output: trivy-${{ matrix.service }}.txt
+          output: trivy-${{ matrix.service }}-${{ matrix.arch }}.txt
 
       - name: Show the Trivy report
         if: always() && steps.trivy.outcome != 'skipped'
-        run: cat "trivy-${{ matrix.service }}.txt" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: cat "trivy-${{ matrix.service }}-${{ matrix.arch }}.txt" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Mark the pipeline as cut by Trivy
         if: failure() && steps.trivy.outcome == 'failure'
         uses: actions/upload-artifact@v4
         with:
-          name: trivy-critical-${{ matrix.service }}
-          path: trivy-${{ matrix.service }}.txt
+          name: trivy-critical-${{ matrix.service }}-${{ matrix.arch }}
+          path: trivy-${{ matrix.service }}-${{ matrix.arch }}.txt
 
       - name: Log in to GHCR
         uses: docker/login-action@v3
@@ -170,18 +173,47 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Push the image (amd64 + arm64)
+      - name: Push the ${{ matrix.arch }} image
         uses: docker/build-push-action@v6
         with:
           context: .
           file: services/${{ matrix.service }}/Dockerfile
-          platforms: linux/amd64,linux/arm64
+          platforms: linux/${{ matrix.arch }}
           push: true
-          tags: |
-            ${{ env.IMAGE }}:${{ env.TAG }}
-            ${{ env.IMAGE }}:latest
-          cache-from: type=gha,scope=${{ matrix.service }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+          provenance: false
+          tags: ${{ env.IMAGE }}:${{ env.CAND }}-${{ matrix.arch }}   # candidate-only tag, never :latest
+          cache-from: type=gha,scope=${{ matrix.service }}-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}-${{ matrix.arch }}
+
+  # ---------------------------------------------------------------------------
+  merge:
+    name: Merge · multi-arch manifests
+    needs: [plan, build]
+    if: needs.build.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      packages: write
+    env:
+      OWNER: ${{ needs.plan.outputs.owner }}
+      CAND: cand-a-${{ github.run_id }}
+      CHANGED: ${{ needs.plan.outputs.changed }}
+    steps:
+      - uses: docker/setup-buildx-action@v3
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Merge amd64 + arm64 into one tag per service
+        run: |
+          set -euo pipefail
+          for svc in $(echo "$CHANGED" | jq -r '.[]'); do
+            img="ghcr.io/$OWNER/railshack-$svc"
+            docker buildx imagetools create -t "$img:$CAND" "$img:$CAND-amd64" "$img:$CAND-arm64"
+            echo "$svc: $(docker buildx imagetools inspect "$img:$CAND" | grep -o 'linux/[a-z0-9]*' | sort -u | tr '\n' ' ')"
+          done | tee -a "$GITHUB_STEP_SUMMARY"
 
   # ---------------------------------------------------------------------------
   retag:
